@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import logging
+import shutil
 import tarfile
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
@@ -36,6 +38,7 @@ def ensure_tarball_model(
     required_files: tuple[str, ...],
     auto_download: bool = True,
     mirror_url: str = "",
+    on_progress: Callable[[str], None] | None = None,
 ) -> Path:
     """Ensure a sherpa-onnx model directory exists locally.
 
@@ -59,13 +62,35 @@ def ensure_tarball_model(
     part_path = models_dir / f"{archive_name}.part"
     url = build_download_url(release_base, archive_name, mirror_url)
 
-    logger.info("Downloading sherpa-onnx model '%s' from %s ...", model_name, url)
-    _download_with_resume(url, part_path)
-    part_path.replace(archive_path)
+    def _report(msg: str) -> None:
+        if on_progress is not None:
+            on_progress(msg)
 
-    logger.info("Extracting %s into %s ...", archive_name, models_dir)
-    with tarfile.open(archive_path, "r:bz2") as tf:
-        _safe_extract(tf, models_dir)
+    for attempt in range(2):
+        _report(f"Downloading {model_name} ...")
+        logger.info("Downloading sherpa-onnx model '%s' from %s ...", model_name, url)
+        _download_with_resume(url, part_path, label=model_name, on_progress=on_progress)
+        part_path.replace(archive_path)
+
+        _report(f"Extracting {model_name} ...")
+        logger.info("Extracting %s into %s ...", archive_name, models_dir)
+        try:
+            with tarfile.open(archive_path, "r:bz2") as tf:
+                _safe_extract(tf, models_dir)
+            break
+        except (tarfile.TarError, EOFError, OSError) as exc:
+            archive_path.unlink(missing_ok=True)
+            part_path.unlink(missing_ok=True)
+            if target_dir.exists() and not _has_required_files(target_dir, required_files):
+                shutil.rmtree(target_dir, ignore_errors=True)
+            if attempt == 0:
+                logger.warning(
+                    "Archive extraction failed for '%s' (%s); retrying clean download.",
+                    model_name,
+                    exc,
+                )
+                continue
+            raise RuntimeError(f"Failed to extract model '{model_name}': {exc}") from exc
 
     try:
         archive_path.unlink(missing_ok=True)
@@ -92,11 +117,19 @@ def _has_required_files(directory: Path, required_files: tuple[str, ...]) -> boo
     return True
 
 
-def _download_with_resume(url: str, dest: Path) -> None:
+def _download_with_resume(
+    url: str,
+    dest: Path,
+    *,
+    label: str = "",
+    on_progress: Callable[[str], None] | None = None,
+) -> None:
     existing = dest.stat().st_size if dest.exists() else 0
     headers: dict[str, str] = {}
     if existing > 0:
         headers["Range"] = f"bytes={existing}-"
+
+    display_name = label or dest.name
 
     with httpx.Client(follow_redirects=True, timeout=httpx.Timeout(30.0, read=120.0)) as client:
         with client.stream("GET", url, headers=headers) as resp:
@@ -118,21 +151,33 @@ def _download_with_resume(url: str, dest: Path) -> None:
                     downloaded += len(chunk)
                     if total > 0:
                         pct = int(downloaded * 100 / total)
-                        if pct >= last_pct + 10:
+                        if pct >= last_pct + 5:
                             last_pct = pct
-                            logger.info(
-                                "Downloading %s: %d%% (%.1f / %.1f MB)",
-                                dest.name,
-                                pct,
-                                downloaded / (1024 * 1024),
-                                total / (1024 * 1024),
+                            dl_mb = downloaded / (1024 * 1024)
+                            total_mb = total / (1024 * 1024)
+                            progress_msg = (
+                                f"Downloading {display_name}: {pct}% "
+                                f"({dl_mb:.1f} / {total_mb:.1f} MB)"
                             )
+                            if on_progress is not None:
+                                on_progress(progress_msg)
+                            if pct % 10 == 0 or pct == 100:
+                                logger.info("%s", progress_msg)
 
 
 def _safe_extract(tf: tarfile.TarFile, dest_dir: Path) -> None:
     base = dest_dir.resolve()
     for member in tf.getmembers():
+        if member.isdev():
+            raise RuntimeError(f"Unsupported device/special file in archive: {member.name}")
         member_path = (dest_dir / member.name).resolve()
-        if not str(member_path).startswith(str(base)):
+        if not member_path.is_relative_to(base):
             raise RuntimeError(f"Unsafe path in archive: {member.name}")
-    tf.extractall(dest_dir)
+        if member.issym() or member.islnk():
+            link_target = (member_path.parent / member.linkname).resolve()
+            if not link_target.is_relative_to(base):
+                raise RuntimeError(f"Unsafe link target in archive: {member.name}")
+    if hasattr(tarfile, "data_filter"):
+        tf.extractall(dest_dir, filter="data")
+    else:
+        tf.extractall(dest_dir)

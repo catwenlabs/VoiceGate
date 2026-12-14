@@ -25,6 +25,7 @@ class DashScopeAsrSession(AsrSession):
         self._ws: Any = None
         self._recv_task: asyncio.Task[None] | None = None
         self._started_event = asyncio.Event()
+        self._start_error: str | None = None
         self._queue: asyncio.Queue[AsrEvent | None] = asyncio.Queue()
         self._closed = False
         self._seg_index = 0
@@ -64,8 +65,16 @@ class DashScopeAsrSession(AsrSession):
                 "input": {},
             },
         }
-        await self._ws.send(json.dumps(run_task_msg))
-        await asyncio.wait_for(self._started_event.wait(), timeout=10.0)
+        try:
+            await self._ws.send(json.dumps(run_task_msg))
+            await asyncio.wait_for(self._started_event.wait(), timeout=10.0)
+        except Exception:
+            await self.close()
+            raise
+
+        if self._start_error:
+            await self.close()
+            raise RuntimeError(self._start_error)
 
     async def feed_pcm(self, pcm16: bytes) -> None:
         if self._closed or self._ws is None or not pcm16:
@@ -150,15 +159,21 @@ class DashScopeAsrSession(AsrSession):
                     break
                 elif event_name == "task-failed":
                     err_msg = header.get("error_message") or "DashScope task failed"
-                    await self._queue.put(AsrEvent(type="error", text="", detail=err_msg))
-                    self._started_event.set()
+                    if not self._started_event.is_set():
+                        self._start_error = err_msg
+                        self._started_event.set()
+                    else:
+                        await self._queue.put(AsrEvent(type="error", text="", detail=err_msg))
                     break
         except asyncio.CancelledError:
             pass
         except Exception as exc:
             logger.warning("DashScope receive loop error: %s", exc)
-            await self._queue.put(AsrEvent(type="error", text="", detail=str(exc)))
-            self._started_event.set()
+            if not self._started_event.is_set():
+                self._start_error = str(exc)
+                self._started_event.set()
+            else:
+                await self._queue.put(AsrEvent(type="error", text="", detail=str(exc)))
         finally:
             self._closed = True
             await self._queue.put(None)

@@ -1,16 +1,22 @@
 services:
   voicegate:
-    image: ghcr.io/catwenlabs/voicegate:latest
+    image: ${VOICEGATE_IMAGE:-ghcr.io/catwenlabs/voicegate:latest}
     build:
       context: .
       dockerfile: Dockerfile
     container_name: voicegate
     restart: unless-stopped
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       VOICEGATE_MODELS_DIR: /data/models
     ports:
-      - "${VOICEGATE_PORT:-8765}:8765"
+      - "${VOICEGATE_BIND_HOST:-127.0.0.1}:${VOICEGATE_PORT:-8765}:8765"
     volumes:
       - ./models:/data/models
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

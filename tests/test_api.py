@@ -197,3 +197,13 @@ def test_token_auth_flow_on_ws():
             ws.send_json({"type": "stop"})
             done = ws.receive_json()
             assert done["type"] == "done"
+
+
+def test_ws_immediate_stop_returns_empty_done():
+    with _make_test_app() as client:
+        with client.websocket_connect("/v1/transcribe") as ws:
+            ws.send_json({"type": "stop"})
+            done = ws.receive_json()
+            assert done["type"] == "done"
+            assert done["text"] == ""
+            assert done["segments"] == []

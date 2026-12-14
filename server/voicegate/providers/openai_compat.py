@@ -69,8 +69,10 @@ class OpenAICompatibleAsrSession(AsrSession):
         self._silence_dur = 0.0
         self._since_last_interim = 0.0
         self._seg_index = 0
+        self._finalized_seg_index = 0
         self._closed = False
         self._pending_tasks: set[asyncio.Task[None]] = set()
+        self._last_final_task: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
         return None
@@ -101,8 +103,15 @@ class OpenAICompatibleAsrSession(AsrSession):
             audio = bytes(self._buffer)
             self._reset_buffer()
             self._seg_index += 1
-            seg_id = f"seg_{self._seg_index}"
-            self._spawn(self._transcribe_and_emit(audio, seg_id, is_final=True))
+            self._finalized_seg_index = self._seg_index
+            seg_num = self._seg_index
+            seg_id = f"seg_{seg_num}"
+            prev_final = self._last_final_task
+            self._last_final_task = self._spawn(
+                self._transcribe_and_emit(
+                    audio, seg_id, seg_num=seg_num, is_final=True, wait_for=prev_final
+                )
+            )
             return
 
         # Periodic interim preview while speaking continuously
@@ -113,8 +122,11 @@ class OpenAICompatibleAsrSession(AsrSession):
         ):
             self._since_last_interim = 0.0
             audio_snapshot = bytes(self._buffer)
-            seg_id = f"seg_{self._seg_index + 1}"
-            self._spawn(self._transcribe_and_emit(audio_snapshot, seg_id, is_final=False))
+            seg_num = self._seg_index + 1
+            seg_id = f"seg_{seg_num}"
+            self._spawn(
+                self._transcribe_and_emit(audio_snapshot, seg_id, seg_num=seg_num, is_final=False)
+            )
 
     async def finish(self) -> None:
         if self._closed:
@@ -123,8 +135,15 @@ class OpenAICompatibleAsrSession(AsrSession):
             audio = bytes(self._buffer)
             self._reset_buffer()
             self._seg_index += 1
-            seg_id = f"seg_{self._seg_index}"
-            self._spawn(self._transcribe_and_emit(audio, seg_id, is_final=True))
+            self._finalized_seg_index = self._seg_index
+            seg_num = self._seg_index
+            seg_id = f"seg_{seg_num}"
+            prev_final = self._last_final_task
+            self._last_final_task = self._spawn(
+                self._transcribe_and_emit(
+                    audio, seg_id, seg_num=seg_num, is_final=True, wait_for=prev_final
+                )
+            )
 
         if self._pending_tasks:
             await asyncio.gather(*list(self._pending_tasks), return_exceptions=True)
@@ -153,14 +172,22 @@ class OpenAICompatibleAsrSession(AsrSession):
         self._silence_dur = 0.0
         self._since_last_interim = 0.0
 
-    def _spawn(self, coro: object) -> None:
+    def _spawn(self, coro: object) -> asyncio.Task[None]:
         task = asyncio.create_task(coro)  # type: ignore[arg-type]
         self._pending_tasks.add(task)
         task.add_done_callback(self._pending_tasks.discard)
+        return task
 
     async def _transcribe_and_emit(
-        self, pcm16: bytes, segment_id: str, *, is_final: bool
+        self,
+        pcm16: bytes,
+        segment_id: str,
+        *,
+        seg_num: int,
+        is_final: bool,
+        wait_for: asyncio.Task[None] | None = None,
     ) -> None:
+        event_to_emit: AsrEvent | None = None
         try:
             wav_bytes = pcm16_to_wav_bytes(pcm16, self._config.sample_rate)
             files = {"file": ("audio.wav", wav_bytes, "audio/wav")}
@@ -180,19 +207,32 @@ class OpenAICompatibleAsrSession(AsrSession):
             payload = resp.json()
             text = str(payload.get("text", "")).strip()
             if text:
-                await self._queue.put(
-                    AsrEvent(
-                        type="final" if is_final else "interim",
-                        text=text,
-                        segment_id=segment_id,
-                    )
+                event_to_emit = AsrEvent(
+                    type="final" if is_final else "interim",
+                    text=text,
+                    segment_id=segment_id,
                 )
         except asyncio.CancelledError:
-            pass
+            return
         except Exception as exc:
             logger.warning("OpenAI-compatible ASR error: %s", exc)
             if is_final:
-                await self._queue.put(AsrEvent(type="error", text="", detail=str(exc)))
+                event_to_emit = AsrEvent(type="error", text="", detail=str(exc))
+
+        if wait_for is not None:
+            try:
+                await wait_for
+            except asyncio.CancelledError:
+                return
+            except Exception:
+                pass
+
+        if event_to_emit is None or self._closed:
+            return
+        # Drop stale interim results once this segment has already been finalized
+        if not is_final and seg_num <= self._finalized_seg_index:
+            return
+        await self._queue.put(event_to_emit)
 
 
 class OpenAICompatibleAsrProvider(AsrProvider):

@@ -12,7 +12,9 @@ class VoiceGatePcmProcessor extends AudioWorkletProcessor {
     const opts = (options && options.processorOptions) || {};
     this.targetRate = opts.targetSampleRate || 16000;
     this.chunkSamples = Math.round(this.targetRate * ((opts.chunkMs || 100) / 1000));
-    this.buffer = [];
+    this.inBuffer = [];
+    this.srcPos = 0;
+    this.outBuffer = [];
   }
 
   process(inputs) {
@@ -23,25 +25,40 @@ class VoiceGatePcmProcessor extends AudioWorkletProcessor {
     const ratio = sampleRate / this.targetRate;
     if (Math.abs(ratio - 1) < 0.001) {
       for (let i = 0; i < channel.length; i++) {
-        this.buffer.push(channel[i]);
+        this.outBuffer.push(channel[i]);
       }
     } else {
-      const outLen = Math.max(1, Math.floor(channel.length / ratio));
-      for (let i = 0; i < outLen; i++) {
-        const start = Math.floor(i * ratio);
-        const end = Math.min(channel.length, Math.floor((i + 1) * ratio));
+      for (let i = 0; i < channel.length; i++) {
+        this.inBuffer.push(channel[i]);
+      }
+
+      while (this.srcPos + ratio <= this.inBuffer.length) {
+        const start = this.srcPos;
+        const end = start + ratio;
+        const startIdx = Math.floor(start);
+        const endIdx = Math.ceil(end);
         let sum = 0;
-        let count = 0;
-        for (let j = start; j < end; j++) {
-          sum += channel[j];
-          count++;
+        let weight = 0;
+        for (let j = startIdx; j < endIdx && j < this.inBuffer.length; j++) {
+          const w = Math.min(j + 1, end) - Math.max(j, start);
+          if (w > 0) {
+            sum += this.inBuffer[j] * w;
+            weight += w;
+          }
         }
-        this.buffer.push(count > 0 ? sum / count : channel[start]);
+        this.outBuffer.push(weight > 0 ? sum / weight : this.inBuffer[startIdx]);
+        this.srcPos = end;
+      }
+
+      const consumed = Math.floor(this.srcPos);
+      if (consumed > 0) {
+        this.inBuffer.splice(0, consumed);
+        this.srcPos -= consumed;
       }
     }
 
-    while (this.buffer.length >= this.chunkSamples) {
-      const slice = this.buffer.splice(0, this.chunkSamples);
+    while (this.outBuffer.length >= this.chunkSamples) {
+      const slice = this.outBuffer.splice(0, this.chunkSamples);
       const pcm = new Int16Array(slice.length);
       let sumSq = 0;
       for (let i = 0; i < slice.length; i++) {

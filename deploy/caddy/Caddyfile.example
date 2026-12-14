@@ -1,0 +1,10 @@
+# Caddyfile example for VoiceGate on Debian
+# Caddy automatically provisions HTTPS certificates (required by browsers for microphone access)
+# and handles WebSocket Upgrade headers automatically.
+
+voice.example.com {
+    reverse_proxy 127.0.0.1:8765 {
+        # Flush streaming responses immediately
+        flush_interval -1
+    }
+}

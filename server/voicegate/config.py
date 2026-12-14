@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     sherpa_num_threads: int = 2
     sherpa_enable_punct: bool = True
     sherpa_asr_model: str = "sherpa-onnx-streaming-paraformer-bilingual-zh-en"
-    sherpa_punct_model: str = "sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12"
+    sherpa_punct_model: str = "sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8"
     sherpa_rule1_silence: float = 2.0
     sherpa_rule2_silence: float = 0.9
     sherpa_rule3_max_length: float = 25.0

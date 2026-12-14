@@ -110,7 +110,7 @@ def create_app(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.cors_origin_list,
-        allow_credentials=True,
+        allow_credentials=("*" not in cfg.cors_origin_list),
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -236,6 +236,17 @@ def create_app(
                 return
             if first_msg.get("text"):
                 data = json.loads(first_msg["text"])
+                if data.get("type") == "stop":
+                    await send_json(
+                        {
+                            "type": "done",
+                            "session_id": session_id,
+                            "text": "",
+                            "raw_text": "",
+                            "segments": [],
+                        }
+                    )
+                    return
                 if data.get("type") in (None, "start", "config"):
                     start_cfg = SessionStartConfig.model_validate(
                         {k: v for k, v in data.items() if k != "type"}
@@ -446,6 +457,8 @@ def run() -> None:
         host=cfg.host,
         port=cfg.port,
         log_level=cfg.log_level.lower(),
+        proxy_headers=True,
+        forwarded_allow_ips="*",
     )
 
 

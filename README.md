@@ -127,5 +127,6 @@ export function VoiceComposer({ topic }: { topic: string }) {
 
 ## Documentation
 
+- [Debian + Dockge Deployment Guide](docs/DEPLOY_DEBIAN_DOCKGE.md) ([Dockge `compose.yaml`](deploy/dockge/compose.yaml))
 - [WebSocket & HTTP Protocol](docs/PROTOCOL.md)
 - [Adding New ASR / Polish Providers](docs/PROVIDERS.md)

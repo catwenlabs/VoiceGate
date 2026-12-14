@@ -330,12 +330,16 @@
     const cleanPane = document.getElementById("cleanPane");
     const bars = Array.from(document.querySelectorAll("#wave .bar"));
 
+    const BASE = location.pathname.replace(/\/demo\/?$/, "");
     let ws = null;
     let audioCtx = null;
     let mediaStream = null;
     let workletNode = null;
     let sourceNode = null;
+    let isConnecting = false;
     let isRecording = false;
+    let pttPendingStop = false;
+    let authRequired = false;
     let segments = [];
     let interimText = "";
     let recentlyPolished = new Set();
@@ -412,17 +416,25 @@
 
     async function refreshHealth() {
       try {
-        const res = await fetch("/health");
+        const res = await fetch(`${BASE}/health`);
         const data = await res.json();
+        authRequired = data.auth_mode === "token";
         healthBadge.className = `badge ${data.status}`;
         const labelMap = {
           ready: "服务就绪",
           loading: "本地模型加载/下载中...",
           degraded: "无可用 ASR 引擎",
         };
-        healthText.textContent = labelMap[data.status] || data.status;
-
         const asrList = (data.providers || []).filter((p) => p.kind === "asr");
+        const defaultProvider = asrList.find((p) => p.name === data.default_asr_provider) || asrList[0];
+        if (data.status === "loading" && defaultProvider && defaultProvider.detail) {
+          healthText.textContent = defaultProvider.detail;
+        } else if (data.status === "degraded" && defaultProvider && defaultProvider.detail) {
+          healthText.textContent = `不可用：${defaultProvider.detail}`;
+        } else {
+          healthText.textContent = labelMap[data.status] || data.status;
+        }
+
         const prev = providerSelect.value;
         providerSelect.innerHTML = "";
         asrList.forEach((p) => {
@@ -463,14 +475,21 @@
     }
 
     async function startRecording() {
-      if (isRecording) return;
+      if (isRecording || isConnecting) return;
       showError("");
+
+      if (authRequired && !tokenInput.value.trim()) {
+        showError("当前服务已开启鉴权，请先在上方填入 Static Token 或通过 /v1/auth/token 签发的 WS Token。");
+        return;
+      }
 
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         showError("浏览器拒绝访问麦克风：非 localhost 站点请使用 HTTPS 访问。");
         return;
       }
 
+      isConnecting = true;
+      pttPendingStop = false;
       segments = [];
       interimText = "";
       recentlyPolished.clear();
@@ -487,13 +506,22 @@
           },
         });
 
+        if (pttPendingStop) {
+          stopLocalOnly();
+          return;
+        }
+
         const proto = location.protocol === "https:" ? "wss:" : "ws:";
         const token = tokenInput.value.trim();
         const qs = token ? `?token=${encodeURIComponent(token)}` : "";
-        ws = new WebSocket(`${proto}//${location.host}/v1/transcribe${qs}`);
+        ws = new WebSocket(`${proto}//${location.host}${BASE}/v1/transcribe${qs}`);
         ws.binaryType = "arraybuffer";
 
         ws.onopen = () => {
+          if (pttPendingStop) {
+            stopLocalOnly();
+            return;
+          }
           ws.send(JSON.stringify({
             type: "start",
             provider: providerSelect.value || undefined,
@@ -509,7 +537,12 @@
           if (typeof event.data !== "string") return;
           const msg = JSON.parse(event.data);
           if (msg.type === "ready") {
+            isConnecting = false;
             engineLine.textContent = `引擎：${msg.provider} · 润色：${msg.polish_provider} (${msg.polish_mode})`;
+            if (pttPendingStop) {
+              stopRecording();
+              return;
+            }
             await beginAudioStream();
             isRecording = true;
             toggleBtn.textContent = "⏹ 停止说话";
@@ -578,7 +611,7 @@
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       audioCtx = new AudioCtx();
       if (audioCtx.state === "suspended") await audioCtx.resume();
-      await audioCtx.audioWorklet.addModule("/demo/assets/pcm-worklet.js");
+      await audioCtx.audioWorklet.addModule(`${BASE}/demo/assets/pcm-worklet.js`);
       sourceNode = audioCtx.createMediaStreamSource(mediaStream);
       workletNode = new AudioWorkletNode(audioCtx, "voicegate-pcm-processor", {
         processorOptions: { targetSampleRate: 16000, chunkMs: 100 },
@@ -594,9 +627,11 @@
     }
 
     function stopRecording() {
-      if (!isRecording && (!ws || ws.readyState !== WebSocket.OPEN)) return;
+      if (!isRecording && !isConnecting && (!ws || ws.readyState !== WebSocket.OPEN)) return;
       cleanupAudio();
+      isConnecting = false;
       isRecording = false;
+      pttPendingStop = false;
       toggleBtn.textContent = "🎤 开始说话";
       toggleBtn.classList.remove("recording");
       if (ws && ws.readyState === WebSocket.OPEN) {
@@ -609,7 +644,9 @@
 
     function stopLocalOnly() {
       cleanupAudio();
+      isConnecting = false;
       isRecording = false;
+      pttPendingStop = false;
       toggleBtn.textContent = "🎤 开始说话";
       toggleBtn.classList.remove("recording");
       statusLine.textContent = "状态：待机";
@@ -617,7 +654,7 @@
     }
 
     toggleBtn.addEventListener("click", () => {
-      if (isRecording) stopRecording();
+      if (isRecording || isConnecting) stopRecording();
       else startRecording();
     });
 
@@ -630,6 +667,7 @@
     const endPtt = () => {
       pttBtn.textContent = "🎙️ 按住说话";
       if (isRecording) stopRecording();
+      else if (isConnecting) pttPendingStop = true;
     };
     pttBtn.addEventListener("pointerup", endPtt);
     pttBtn.addEventListener("pointercancel", endPtt);

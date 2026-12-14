@@ -188,6 +188,9 @@ class SherpaOnnxProvider(AsrProvider):
             self._detail = str(exc)
             logger.exception("Failed to initialize Sherpa-ONNX provider: %s", exc)
 
+    def _update_detail(self, msg: str) -> None:
+        self._detail = msg
+
     def _init_sync(self) -> tuple[Any, Any | None]:
         try:
             import sherpa_onnx
@@ -208,8 +211,10 @@ class SherpaOnnxProvider(AsrProvider):
             ),
             auto_download=self._settings.auto_download_models,
             mirror_url=self._settings.model_mirror_url,
+            on_progress=self._update_detail,
         )
 
+        self._update_detail(f"Loading ASR model {self._settings.sherpa_asr_model} ...")
         tokens = _pick_file(asr_dir, "tokens.txt")
         encoder = _pick_file(asr_dir, "encoder.int8.onnx", "encoder.onnx")
         decoder = _pick_file(asr_dir, "decoder.int8.onnx", "decoder.onnx")
@@ -238,6 +243,10 @@ class SherpaOnnxProvider(AsrProvider):
                     required_files=("model.int8.onnx|model.onnx",),
                     auto_download=self._settings.auto_download_models,
                     mirror_url=self._settings.model_mirror_url,
+                    on_progress=self._update_detail,
+                )
+                self._update_detail(
+                    f"Loading punctuation model {self._settings.sherpa_punct_model} ..."
                 )
                 punct_model = _pick_file(punct_dir, "model.int8.onnx", "model.onnx")
                 punct_cfg = sherpa_onnx.OfflinePunctuationConfig(

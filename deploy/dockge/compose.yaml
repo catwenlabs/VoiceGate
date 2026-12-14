@@ -1,0 +1,70 @@
+# Dockge stack file for VoiceGate (place at /opt/stacks/voicegate/compose.yaml)
+# In Dockge UI: paste this into the left YAML pane, and optional overrides into the right .env pane.
+
+services:
+  voicegate:
+    image: ${VOICEGATE_IMAGE:-ghcr.io/catwenlabs/voicegate:latest}
+    container_name: voicegate
+    restart: unless-stopped
+    ports:
+      # Bind to 127.0.0.1 by default (safe behind Caddy / Nginx / NPM HTTPS reverse proxy).
+      # Set VOICEGATE_BIND_HOST=0.0.0.0 in Dockge .env only if direct LAN access is required.
+      - "${VOICEGATE_BIND_HOST:-127.0.0.1}:${VOICEGATE_PORT:-8765}:8765"
+    environment:
+      # Core server
+      VOICEGATE_HOST: 0.0.0.0
+      VOICEGATE_PORT: 8765
+      VOICEGATE_LOG_LEVEL: ${VOICEGATE_LOG_LEVEL:-INFO}
+      VOICEGATE_DEFAULT_ASR_PROVIDER: ${VOICEGATE_DEFAULT_ASR_PROVIDER:-sherpa}
+
+      # Security & CORS (leave API_KEYS & STATIC_TOKEN empty for LAN open mode)
+      VOICEGATE_API_KEYS: ${VOICEGATE_API_KEYS:-}
+      VOICEGATE_STATIC_TOKEN: ${VOICEGATE_STATIC_TOKEN:-}
+      VOICEGATE_TOKEN_SECRET: ${VOICEGATE_TOKEN_SECRET:-}
+      VOICEGATE_TOKEN_TTL_SECONDS: ${VOICEGATE_TOKEN_TTL_SECONDS:-300}
+      VOICEGATE_CORS_ORIGINS: ${VOICEGATE_CORS_ORIGINS:-*}
+
+      # Provider 1: Local Sherpa-ONNX (CPU Streaming, default)
+      VOICEGATE_SHERPA_ENABLED: ${VOICEGATE_SHERPA_ENABLED:-true}
+      VOICEGATE_MODELS_DIR: /data/models
+      VOICEGATE_AUTO_DOWNLOAD_MODELS: ${VOICEGATE_AUTO_DOWNLOAD_MODELS:-true}
+      VOICEGATE_MODEL_MIRROR_URL: ${VOICEGATE_MODEL_MIRROR_URL:-}
+      VOICEGATE_SHERPA_NUM_THREADS: ${VOICEGATE_SHERPA_NUM_THREADS:-2}
+      VOICEGATE_SHERPA_ENABLE_PUNCT: ${VOICEGATE_SHERPA_ENABLE_PUNCT:-true}
+      VOICEGATE_SHERPA_ASR_MODEL: ${VOICEGATE_SHERPA_ASR_MODEL:-sherpa-onnx-streaming-paraformer-bilingual-zh-en}
+      VOICEGATE_SHERPA_PUNCT_MODEL: ${VOICEGATE_SHERPA_PUNCT_MODEL:-sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8}
+      VOICEGATE_SHERPA_RULE1_SILENCE: ${VOICEGATE_SHERPA_RULE1_SILENCE:-2.0}
+      VOICEGATE_SHERPA_RULE2_SILENCE: ${VOICEGATE_SHERPA_RULE2_SILENCE:-0.9}
+      VOICEGATE_SHERPA_RULE3_MAX_LENGTH: ${VOICEGATE_SHERPA_RULE3_MAX_LENGTH:-25.0}
+
+      # Provider 2: Alibaba Cloud DashScope (optional)
+      VOICEGATE_DASHSCOPE_API_KEY: ${VOICEGATE_DASHSCOPE_API_KEY:-}
+      VOICEGATE_DASHSCOPE_MODEL: ${VOICEGATE_DASHSCOPE_MODEL:-paraformer-realtime-v2}
+      VOICEGATE_DASHSCOPE_WS_URL: ${VOICEGATE_DASHSCOPE_WS_URL:-wss://dashscope.aliyuncs.com/api-ws/v1/inference}
+      VOICEGATE_DASHSCOPE_WORKSPACE: ${VOICEGATE_DASHSCOPE_WORKSPACE:-}
+
+      # Provider 3: OpenAI-Compatible Audio Transcriptions (optional)
+      VOICEGATE_OPENAI_ASR_BASE_URL: ${VOICEGATE_OPENAI_ASR_BASE_URL:-}
+      VOICEGATE_OPENAI_ASR_API_KEY: ${VOICEGATE_OPENAI_ASR_API_KEY:-}
+      VOICEGATE_OPENAI_ASR_MODEL: ${VOICEGATE_OPENAI_ASR_MODEL:-FunAudioLLM/SenseVoiceSmall}
+
+      # Polish Layer (optional LLM; empty API key falls back to local zero-latency rules)
+      VOICEGATE_POLISH_BASE_URL: ${VOICEGATE_POLISH_BASE_URL:-https://api.openai.com/v1}
+      VOICEGATE_POLISH_API_KEY: ${VOICEGATE_POLISH_API_KEY:-}
+      VOICEGATE_POLISH_MODEL: ${VOICEGATE_POLISH_MODEL:-gpt-4o-mini}
+      VOICEGATE_POLISH_TIMEOUT_SECONDS: ${VOICEGATE_POLISH_TIMEOUT_SECONDS:-8.0}
+      VOICEGATE_DEFAULT_POLISH_MODE: ${VOICEGATE_DEFAULT_POLISH_MODE:-segment}
+    volumes:
+      # Dockge resolves ./models to /opt/stacks/voicegate/models on the Debian host
+      - ./models:/data/models
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8765/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

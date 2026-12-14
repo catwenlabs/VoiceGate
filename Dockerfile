@@ -13,6 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     bzip2 \
     ca-certificates \
     curl \
+    libatomic1 \
     libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
