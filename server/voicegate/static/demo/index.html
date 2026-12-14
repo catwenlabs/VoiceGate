@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>VoiceGate Playground — 实时语音转干净文字</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --elev: #f1f5f9;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --accent: #2563eb;
+      --accent-soft: #eff6ff;
+      --ok: #10b981;
+      --ok-soft: #ecfdf5;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b1120;
+        --card: #111827;
+        --elev: #1e293b;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --border: #1f2937;
+        --accent: #3b82f6;
+        --accent-soft: rgba(59, 130, 246, 0.16);
+        --ok: #34d399;
+        --ok-soft: rgba(16, 185, 129, 0.16);
+        --warn: #fbbf24;
+        --danger: #f87171;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      touch-action: manipulation;
+    }
+    .wrap {
+      max-width: 880px;
+      margin: 0 auto;
+      padding: 24px 16px 48px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--elev);
+      color: var(--muted);
+    }
+    .badge.ready { background: var(--ok-soft); color: var(--ok); }
+    .badge.loading { color: var(--warn); }
+    .badge.degraded { color: var(--danger); }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+      margin-bottom: 16px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 12px;
+    }
+    label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    select, input[type="text"], input[type="password"] {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 14px;
+      outline: none;
+    }
+    select:focus, input:focus { border-color: var(--accent); }
+    .transcript-box {
+      min-height: 170px;
+      padding: 16px;
+      border-radius: 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      font-size: 18px;
+      line-height: 1.75;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .placeholder { color: var(--muted); font-size: 15px; }
+    .seg-polished {
+      animation: flashClean 0.7s ease;
+    }
+    @keyframes flashClean {
+      0% { background: var(--ok-soft); border-radius: 4px; }
+      100% { background: transparent; }
+    }
+    .interim {
+      color: var(--muted);
+    }
+    .cursor {
+      display: inline-block;
+      width: 2px;
+      height: 1em;
+      background: var(--accent);
+      vertical-align: -2px;
+      margin-left: 2px;
+      animation: blink 1s steps(1) infinite;
+    }
+    @keyframes blink { 50% { opacity: 0; } }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin-top: 16px;
+    }
+    button {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 18px;
+      font-size: 14px;
+      font-weight: 600;
+      background: var(--card);
+      color: var(--text);
+      transition: all 0.15s ease;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.primary.recording {
+      background: var(--danger);
+      border-color: var(--danger);
+    }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .wave {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      height: 28px;
+      margin-left: auto;
+      padding: 0 6px;
+    }
+    .bar {
+      width: 4px;
+      height: 6px;
+      border-radius: 99px;
+      background: var(--accent);
+      transition: height 80ms ease;
+    }
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .error-box {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(239, 68, 68, 0.12);
+      color: var(--danger);
+      font-size: 13px;
+      display: none;
+    }
+    .diff-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
+    }
+    .diff-pane {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      min-height: 76px;
+      font-size: 14px;
+      white-space: pre-wrap;
+    }
+    .diff-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <h1>VoiceGate</h1>
+        <span style="font-size: 13px; color: var(--muted);">实时流式语音转干净文字网关</span>
+      </div>
+      <div id="healthBadge" class="badge loading">
+        <span class="dot"></span>
+        <span id="healthText">正在检查服务状态...</span>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="grid">
+        <div>
+          <label for="providerSelect">ASR 引擎</label>
+          <select id="providerSelect"></select>
+        </div>
+        <div>
+          <label for="polishSelect">去语气词顺滑模式</label>
+          <select id="polishSelect">
+            <option value="segment" selected>分段实时精修（推荐 · 像微信）</option>
+            <option value="final">结束录音后统一精修</option>
+            <option value="off">关闭（仅原始转写）</option>
+          </select>
+        </div>
+        <div>
+          <label for="tokenInput">鉴权 Token（开放模式可留空）</label>
+          <input id="tokenInput" type="password" placeholder="Static / Signed WS Token" />
+        </div>
+      </div>
+      <div style="margin-top: 12px;">
+        <label for="contextInput">领域上下文（用于纠正专业术语同音词，可选）</label>
+        <input id="contextInput" type="text" placeholder="例如：宏观经济学、货币乘数、凯恩斯主义、StudyOS" />
+      </div>
+    </section>
+
+    <section class="card">
+      <div id="transcriptBox" class="transcript-box">
+        <span class="placeholder">点击下方「开始说话」或「按住说话」，一边说一边看实时字流与去语气词动态替换…</span>
+      </div>
+
+      <div class="controls">
+        <button id="toggleBtn" class="primary">🎤 开始说话</button>
+        <button id="pttBtn">🎙️ 按住说话</button>
+        <button id="copyBtn">复制文本</button>
+        <button id="clearBtn">清空</button>
+        <div id="wave" class="wave" aria-hidden="true">
+          <div class="bar"></div><div class="bar"></div><div class="bar"></div>
+          <div class="bar"></div><div class="bar"></div><div class="bar"></div>
+          <div class="bar"></div><div class="bar"></div>
+        </div>
+      </div>
+
+      <div class="meta-row">
+        <span id="statusLine">状态：待机</span>
+        <span id="engineLine">引擎：-</span>
+      </div>
+      <div id="errorBox" class="error-box"></div>
+    </section>
+
+    <section class="card">
+      <div class="diff-grid">
+        <div>
+          <div class="diff-title">原始识别文本（含语气词）</div>
+          <div id="rawPane" class="diff-pane" style="color: var(--muted);">—</div>
+        </div>
+        <div>
+          <div class="diff-title">去语气词精修结果</div>
+          <div id="cleanPane" class="diff-pane">—</div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const healthBadge = document.getElementById("healthBadge");
+    const healthText = document.getElementById("healthText");
+    const providerSelect = document.getElementById("providerSelect");
+    const polishSelect = document.getElementById("polishSelect");
+    const tokenInput = document.getElementById("tokenInput");
+    const contextInput = document.getElementById("contextInput");
+    const transcriptBox = document.getElementById("transcriptBox");
+    const toggleBtn = document.getElementById("toggleBtn");
+    const pttBtn = document.getElementById("pttBtn");
+    const copyBtn = document.getElementById("copyBtn");
+    const clearBtn = document.getElementById("clearBtn");
+    const statusLine = document.getElementById("statusLine");
+    const engineLine = document.getElementById("engineLine");
+    const errorBox = document.getElementById("errorBox");
+    const rawPane = document.getElementById("rawPane");
+    const cleanPane = document.getElementById("cleanPane");
+    const bars = Array.from(document.querySelectorAll("#wave .bar"));
+
+    let ws = null;
+    let audioCtx = null;
+    let mediaStream = null;
+    let workletNode = null;
+    let sourceNode = null;
+    let isRecording = false;
+    let segments = [];
+    let interimText = "";
+    let recentlyPolished = new Set();
+
+    function joinParts(parts) {
+      let out = "";
+      for (const raw of parts) {
+        const piece = (raw || "").trim();
+        if (!piece) continue;
+        if (!out) { out = piece; continue; }
+        const prevAscii = /[A-Za-z0-9]$/.test(out);
+        const nextAscii = /^[A-Za-z0-9]/.test(piece);
+        out = prevAscii && nextAscii ? `${out} ${piece}` : `${out}${piece}`;
+      }
+      return out;
+    }
+
+    function showError(msg) {
+      if (!msg) {
+        errorBox.style.display = "none";
+        errorBox.textContent = "";
+      } else {
+        errorBox.style.display = "block";
+        errorBox.textContent = msg;
+      }
+    }
+
+    function setWave(level) {
+      bars.forEach((bar, i) => {
+        const weight = 0.55 + Math.sin(Date.now() / 120 + i * 0.9) * 0.45;
+        const h = Math.max(5, Math.min(28, 6 + level * 26 * weight));
+        bar.style.height = `${h}px`;
+      });
+    }
+
+    function renderTranscript() {
+      if (segments.length === 0 && !interimText) {
+        transcriptBox.innerHTML =
+          '<span class="placeholder">点击下方「开始说话」或「按住说话」，一边说一边看实时字流与去语气词动态替换…</span>';
+        rawPane.textContent = "—";
+        cleanPane.textContent = "—";
+        return;
+      }
+
+      transcriptBox.innerHTML = "";
+      segments.forEach((seg, idx) => {
+        const span = document.createElement("span");
+        span.textContent = seg.text;
+        if (recentlyPolished.has(seg.segmentId)) {
+          span.className = "seg-polished";
+        }
+        transcriptBox.appendChild(span);
+        if (idx < segments.length - 1 && /[A-Za-z0-9]$/.test(seg.text)) {
+          transcriptBox.appendChild(document.createTextNode(" "));
+        }
+      });
+
+      if (interimText) {
+        const span = document.createElement("span");
+        span.className = "interim";
+        span.textContent = interimText;
+        transcriptBox.appendChild(span);
+      }
+
+      if (isRecording) {
+        const cursor = document.createElement("span");
+        cursor.className = "cursor";
+        transcriptBox.appendChild(cursor);
+      }
+
+      rawPane.textContent = joinParts([...segments.map((s) => s.rawText), interimText]) || "—";
+      cleanPane.textContent = joinParts([...segments.map((s) => s.text), interimText]) || "—";
+    }
+
+    async function refreshHealth() {
+      try {
+        const res = await fetch("/health");
+        const data = await res.json();
+        healthBadge.className = `badge ${data.status}`;
+        const labelMap = {
+          ready: "服务就绪",
+          loading: "本地模型加载/下载中...",
+          degraded: "无可用 ASR 引擎",
+        };
+        healthText.textContent = labelMap[data.status] || data.status;
+
+        const asrList = (data.providers || []).filter((p) => p.kind === "asr");
+        const prev = providerSelect.value;
+        providerSelect.innerHTML = "";
+        asrList.forEach((p) => {
+          const opt = document.createElement("option");
+          opt.value = p.name;
+          opt.textContent = `${p.label} [${p.state}]`;
+          if (prev ? p.name === prev : p.name === data.default_asr_provider) {
+            opt.selected = true;
+          }
+          providerSelect.appendChild(opt);
+        });
+
+        if (data.status === "loading") {
+          setTimeout(refreshHealth, 2500);
+        }
+      } catch (err) {
+        healthBadge.className = "badge degraded";
+        healthText.textContent = "无法连接服务";
+      }
+    }
+
+    function cleanupAudio() {
+      try {
+        workletNode && workletNode.disconnect();
+        sourceNode && sourceNode.disconnect();
+      } catch {}
+      workletNode = null;
+      sourceNode = null;
+      if (mediaStream) {
+        mediaStream.getTracks().forEach((t) => t.stop());
+        mediaStream = null;
+      }
+      if (audioCtx) {
+        audioCtx.close().catch(() => {});
+        audioCtx = null;
+      }
+      setWave(0);
+    }
+
+    async function startRecording() {
+      if (isRecording) return;
+      showError("");
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showError("浏览器拒绝访问麦克风：非 localhost 站点请使用 HTTPS 访问。");
+        return;
+      }
+
+      segments = [];
+      interimText = "";
+      recentlyPolished.clear();
+      renderTranscript();
+      statusLine.textContent = "状态：正在连接并请求麦克风...";
+
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            channelCount: 1,
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+
+        const proto = location.protocol === "https:" ? "wss:" : "ws:";
+        const token = tokenInput.value.trim();
+        const qs = token ? `?token=${encodeURIComponent(token)}` : "";
+        ws = new WebSocket(`${proto}//${location.host}/v1/transcribe${qs}`);
+        ws.binaryType = "arraybuffer";
+
+        ws.onopen = () => {
+          ws.send(JSON.stringify({
+            type: "start",
+            provider: providerSelect.value || undefined,
+            sample_rate: 16000,
+            language: "zh",
+            polish_mode: polishSelect.value,
+            live_clean: true,
+            context: contextInput.value.trim(),
+          }));
+        };
+
+        ws.onmessage = async (event) => {
+          if (typeof event.data !== "string") return;
+          const msg = JSON.parse(event.data);
+          if (msg.type === "ready") {
+            engineLine.textContent = `引擎：${msg.provider} · 润色：${msg.polish_provider} (${msg.polish_mode})`;
+            await beginAudioStream();
+            isRecording = true;
+            toggleBtn.textContent = "⏹ 停止说话";
+            toggleBtn.classList.add("recording");
+            statusLine.textContent = "状态：正在聆听，请直接说话...";
+            renderTranscript();
+          } else if (msg.type === "interim") {
+            interimText = msg.text || "";
+            renderTranscript();
+          } else if (msg.type === "segment_final") {
+            segments.push({
+              segmentId: msg.segment_id,
+              rawText: msg.raw_text || msg.text,
+              text: msg.text,
+              polished: false,
+            });
+            interimText = "";
+            renderTranscript();
+          } else if (msg.type === "segment_polished") {
+            const target = segments.find((s) => s.segmentId === msg.segment_id);
+            if (target) {
+              target.text = msg.text;
+              target.polished = true;
+              recentlyPolished.add(msg.segment_id);
+              setTimeout(() => recentlyPolished.delete(msg.segment_id), 800);
+            }
+            renderTranscript();
+          } else if (msg.type === "done") {
+            isRecording = false;
+            interimText = "";
+            if (msg.text && segments.length === 0) {
+              segments.push({ segmentId: "final", rawText: msg.raw_text || msg.text, text: msg.text, polished: true });
+            } else if (polishSelect.value === "final" && msg.text) {
+              segments = [{ segmentId: "final", rawText: msg.raw_text || msg.text, text: msg.text, polished: true }];
+            }
+            renderTranscript();
+            statusLine.textContent = "状态：已完成";
+            toggleBtn.textContent = "🎤 开始说话";
+            toggleBtn.classList.remove("recording");
+            cleanupAudio();
+            if (ws) { ws.close(); ws = null; }
+          } else if (msg.type === "error") {
+            showError(msg.message || "识别发生错误");
+            stopLocalOnly();
+          }
+        };
+
+        ws.onerror = () => {
+          showError("WebSocket 连接失败，请检查服务是否就绪或 Token 是否正确。");
+          stopLocalOnly();
+        };
+
+        ws.onclose = (ev) => {
+          if (isRecording) {
+            if (ev.reason) showError(`连接已关闭：${ev.reason}`);
+            stopLocalOnly();
+          }
+        };
+      } catch (err) {
+        showError(err.message || String(err));
+        stopLocalOnly();
+      }
+    }
+
+    async function beginAudioStream() {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AudioCtx();
+      if (audioCtx.state === "suspended") await audioCtx.resume();
+      await audioCtx.audioWorklet.addModule("/demo/assets/pcm-worklet.js");
+      sourceNode = audioCtx.createMediaStreamSource(mediaStream);
+      workletNode = new AudioWorkletNode(audioCtx, "voicegate-pcm-processor", {
+        processorOptions: { targetSampleRate: 16000, chunkMs: 100 },
+      });
+      workletNode.port.onmessage = (e) => {
+        const { pcm, level } = e.data;
+        setWave(level);
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(pcm);
+        }
+      };
+      sourceNode.connect(workletNode);
+    }
+
+    function stopRecording() {
+      if (!isRecording && (!ws || ws.readyState !== WebSocket.OPEN)) return;
+      cleanupAudio();
+      isRecording = false;
+      toggleBtn.textContent = "🎤 开始说话";
+      toggleBtn.classList.remove("recording");
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        statusLine.textContent = "状态：正在收尾润色...";
+        ws.send(JSON.stringify({ type: "stop" }));
+      } else {
+        statusLine.textContent = "状态：待机";
+      }
+    }
+
+    function stopLocalOnly() {
+      cleanupAudio();
+      isRecording = false;
+      toggleBtn.textContent = "🎤 开始说话";
+      toggleBtn.classList.remove("recording");
+      statusLine.textContent = "状态：待机";
+      if (ws) { try { ws.close(); } catch {} ws = null; }
+    }
+
+    toggleBtn.addEventListener("click", () => {
+      if (isRecording) stopRecording();
+      else startRecording();
+    });
+
+    // Push-to-talk (works on desktop mouse + mobile touch)
+    pttBtn.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      pttBtn.textContent = "🔴 松开结束";
+      startRecording();
+    });
+    const endPtt = () => {
+      pttBtn.textContent = "🎙️ 按住说话";
+      if (isRecording) stopRecording();
+    };
+    pttBtn.addEventListener("pointerup", endPtt);
+    pttBtn.addEventListener("pointercancel", endPtt);
+
+    copyBtn.addEventListener("click", async () => {
+      const text = cleanPane.textContent === "—" ? "" : cleanPane.textContent;
+      if (!text) return;
+      await navigator.clipboard.writeText(text);
+      copyBtn.textContent = "已复制 ✓";
+      setTimeout(() => (copyBtn.textContent = "复制文本"), 1500);
+    });
+
+    clearBtn.addEventListener("click", () => {
+      segments = [];
+      interimText = "";
+      showError("");
+      renderTranscript();
+    });
+
+    refreshHealth();
+  </script>
+</body>
+</html>

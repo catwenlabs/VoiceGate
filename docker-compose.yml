@@ -1,0 +1,16 @@
+services:
+  voicegate:
+    image: ghcr.io/catwenlabs/voicegate:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: voicegate
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      VOICEGATE_MODELS_DIR: /data/models
+    ports:
+      - "${VOICEGATE_PORT:-8765}:8765"
+    volumes:
+      - ./models:/data/models

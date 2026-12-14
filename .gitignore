@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+
+# Node / SDK
+node_modules/
+sdk/dist/
+*.tsbuildinfo
+
+# Local lockfiles (mirror URLs vary by region)
+uv.lock
+sdk/package-lock.json
+
+# Local secrets & downloaded model weights
+.env
+.env.local
+models/
+*.tar.bz2
+*.part
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
